@@ -34,7 +34,7 @@ CH_TIBIA = [2, 5, 8, 11, 14, 17]
 
 GROUP = [1, 0, 1, 0, 1, 0]              # 三角步态 A/B 组
 
-DIR_HIP = [1, 1, 1, -1, -1, -1]         # 右腿髋镜像
+DIR_HIP = [-1, -1, -1, 1, 1, 1]          # 实测：舵机角增大 = 腿朝前扫（左右镜像）
 DIR_FEMUR = [-1, -1, -1, -1, -1, -1]    # 实测装法：股关节方向与几何角相反
 DIR_TIBIA = [1, 1, 1, 1, 1, 1]
 
@@ -228,7 +228,7 @@ def main():
         else:
             print("  全部在软限位内，没有截断。")
 
-    print("\n结论：%s" % ("全部通过 ✅" if bad == 0 else "存在 %d 处问题 ❌" % bad))
+    print("\n结论：%s" % ("全部通过 [PASS]" if bad == 0 else "存在 %d 处问题 [FAIL]" % bad))
     return 0 if bad == 0 else 1
 
 

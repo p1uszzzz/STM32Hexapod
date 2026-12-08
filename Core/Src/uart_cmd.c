@@ -100,6 +100,33 @@ static char *append_uint(char *d, uint16_t v)
     return d;
 }
 
+/* 解析一个有符号整数；失败返回 0 */
+static uint8_t parse_int(const char **pp, int32_t *out)
+{
+    const char *p = skip_spaces(*pp);
+    int32_t v = 0;
+    uint8_t neg = 0;
+
+    if (*p == '-') { neg = 1; p++; }
+    if (*p < '0' || *p > '9') return 0;
+    while (*p >= '0' && *p <= '9')
+    {
+        v = v * 10 + (int32_t)(*p - '0');
+        if (v > 100000) return 0;
+        p++;
+    }
+    *out = neg ? -v : v;
+    *pp  = p;
+    return 1;
+}
+
+/* 追加一个带符号整数 */
+static char *append_int(char *d, int32_t v)
+{
+    if (v < 0) { *d++ = '-'; v = -v; }
+    return append_uint(d, (uint16_t)v);
+}
+
 /* ========================== 文本输出 ========================== */
 
 static void send(const char *s)
@@ -115,9 +142,15 @@ static void send_help(void)
     send("\r\n---- Servo console (USART1, 115200 8N1) ----\r\n");
     send("  <ch> <deg>   single channel: ch 0..17, deg 0..180   e.g. 5 120\r\n");
     send("  all <deg>    all 18 channels                          e.g. all 90\r\n");
-    send("  home         calibrated home pose (gait layer)\r\n");
+    send("  home         calibrated home pose (gait/IK layer)\r\n");
     send("  zero         all 18 channels to 90 deg (neutral)\r\n");
     send("  help | ?     this message\r\n");
+    send("  -- calibration (ram only, lost on power off) --\r\n");
+    send("  mid <leg> <joint> <deg>   IK angle at servo 90   e.g. mid 1 1 -5\r\n");
+    send("  dir <leg> <joint> <1|-1>  servo direction        e.g. dir 4 0 1\r\n");
+    send("  trim <ch> <deg>           per-channel offset, +-30   e.g. trim 2 -4\r\n");
+    send("  show         print mid / dir / trim table\r\n");
+    send("  reset        restore default calibration\r\n");
     send("  ch = (leg-1)*3 + joint, joint 0=hip 1=femur 2=tibia\r\n");
     send("  board1: ch 0..8 , board2: ch 9..17\r\n");
     send("--------------------------------------------\r\n");
@@ -199,6 +232,136 @@ static void exec_all(const char *p)
     }
 }
 
+/* mid <leg 1..6> <joint 0..2> <deg>：改“该关节舵机 90° 对应的 IK 角” */
+static void exec_mid(const char *p)
+{
+    int32_t leg = 0, joint = 0, deg = 0;
+    char buf[48];
+    char *d;
+
+    if (!parse_uint(&p, &leg) || !parse_uint(&p, &joint) || !parse_int(&p, &deg)
+        || *skip_spaces(p) != 0)
+    {
+        send("ERR: usage  mid <leg 1..6> <joint 0..2> <deg>\r\n");
+        return;
+    }
+    if (leg < 1 || leg > (int32_t)LEG_NUM || joint > 2 || deg < -180 || deg > 180)
+    {
+        send("ERR: mid args out of range\r\n");
+        return;
+    }
+    Gait_SetMid((uint8_t)leg, (uint8_t)joint, (float)deg);
+
+    d = append_str(buf, "OK mid L");
+    d = append_uint(d, (uint16_t)leg);
+    d = append_str(d, " J");
+    d = append_uint(d, (uint16_t)joint);
+    d = append_str(d, " = ");
+    d = append_int(d, deg);
+    d = append_str(d, " (send home to apply)\r\n");
+    *d = 0;
+    send(buf);
+}
+
+/* dir <leg 1..6> <joint 0..2> <1|-1>：改舵机转向 */
+static void exec_dir(const char *p)
+{
+    int32_t leg = 0, joint = 0, dir = 0;
+    char buf[48];
+    char *d;
+
+    if (!parse_uint(&p, &leg) || !parse_uint(&p, &joint) || !parse_int(&p, &dir)
+        || *skip_spaces(p) != 0)
+    {
+        send("ERR: usage  dir <leg 1..6> <joint 0..2> <1|-1>\r\n");
+        return;
+    }
+    if (leg < 1 || leg > (int32_t)LEG_NUM || joint > 2 || (dir != 1 && dir != -1))
+    {
+        send("ERR: dir args out of range\r\n");
+        return;
+    }
+    Gait_SetDir((uint8_t)leg, (uint8_t)joint, (int8_t)dir);
+
+    d = append_str(buf, "OK dir L");
+    d = append_uint(d, (uint16_t)leg);
+    d = append_str(d, " J");
+    d = append_uint(d, (uint16_t)joint);
+    d = append_str(d, " = ");
+    d = append_int(d, dir);
+    d = append_str(d, "\r\n");
+    *d = 0;
+    send(buf);
+}
+
+/* trim <ch 0..17> <deg -30..30>：单路微调 */
+static void exec_trim(const char *p)
+{
+    int32_t ch = 0, deg = 0;
+    char buf[40];
+    char *d;
+
+    if (!parse_uint(&p, &ch) || !parse_int(&p, &deg) || *skip_spaces(p) != 0)
+    {
+        send("ERR: usage  trim <ch 0..17> <deg -30..30>\r\n");
+        return;
+    }
+    if (ch < 0 || ch >= (int32_t)UART_CMD_CH_NUM || deg < -30 || deg > 30)
+    {
+        send("ERR: trim args out of range\r\n");
+        return;
+    }
+    Gait_SetTrim((uint8_t)ch, (int8_t)deg);
+
+    d = append_str(buf, "OK trim ch=");
+    d = append_uint(d, (uint16_t)ch);
+    d = append_str(d, " = ");
+    d = append_int(d, deg);
+    d = append_str(d, "\r\n");
+    *d = 0;
+    send(buf);
+}
+
+/* show：打印 6 条腿的 mid / dir 以及 18 路 trim */
+static void exec_show(void)
+{
+    char buf[128];
+    char *d;
+    uint8_t leg, joint;
+
+    send("cal:  leg  mid(hip,fem,tib)      dir(hip,fem,tib)\r\n");
+    for (leg = 1; leg <= LEG_NUM; leg++)
+    {
+        d = append_str(buf, "      L");
+        d = append_uint(d, leg);
+        d = append_str(d, "   mid ");
+        for (joint = 0; joint < 3; joint++)
+        {
+            d = append_int(d, (int32_t)(Gait_GetMid(leg, joint) + 0.5f));
+            if (joint < 2) *d++ = ',';
+        }
+        d = append_str(d, "        dir ");
+        for (joint = 0; joint < 3; joint++)
+        {
+            d = append_int(d, Gait_GetDir(leg, joint));
+            if (joint < 2) *d++ = ',';
+        }
+        d = append_str(d, "\r\n");
+        *d = 0;
+        send(buf);
+    }
+
+    d = append_str(buf, "trim: ");
+    for (joint = 0; joint < UART_CMD_CH_NUM; joint++)
+    {
+        d = append_int(d, Gait_GetTrim(joint));
+        if (joint < UART_CMD_CH_NUM - 1u) *d++ = ' ';
+    }
+    d = append_str(d, "\r\n");
+    *d = 0;
+    send(buf);
+}
+
 static void exec_line(char *line)
 {
     const char *p = skip_spaces(line);
@@ -231,6 +394,18 @@ static void exec_line(char *line)
     if (kw(p, "all"))
     {
         exec_all(p + 3);
+        return;
+    }
+
+    if (kw(p, "mid"))  { exec_mid(p + 3);  return; }
+    if (kw(p, "dir"))  { exec_dir(p + 3);  return; }
+    if (kw(p, "trim")) { exec_trim(p + 4); return; }
+    if (kw(p, "show")) { exec_show();      return; }
+
+    if (kw(p, "reset"))
+    {
+        Gait_CalReset();
+        send("OK cal reset (send home to apply)\r\n");
         return;
     }
 

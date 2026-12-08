@@ -26,12 +26,12 @@
  * 髋关节会顶到 0°/180°（旧表就是这个问题，见《代码修改指导手册》M5）。
  *
  * 上电实测（本表 + 下文角度层，股关节 DIR_FEMUR = −1）：servo = 髋 / 股 / 膝
- *   1 前左 ( 75.3, 89.7,-75.2) →  50.0 /  16.1 / 162.1
+ *   1 前左 ( 75.3, 89.7,-75.2) → 130.0 /  16.1 / 162.1
  *   2 中左 (  0.0,117.2,-75.2) →  90.0 /  16.0 / 162.0
- *   3 后左 (-75.3, 89.7,-75.2) → 130.0 /  16.1 / 162.1
- *   4 前右 ( 75.3,-89.7,-75.2) →  50.0 /  16.1 / 162.1
+ *   3 后左 (-75.3, 89.7,-75.2) →  50.0 /  16.1 / 162.1
+ *   4 前右 ( 75.3,-89.7,-75.2) → 130.0 /  16.1 / 162.1
  *   5 中右 (  0.0,-117.2,-75.2) →  90.0 /  16.0 / 162.0
- *   6 后右 (-75.3,-89.7,-75.2) → 130.0 /  16.1 / 162.1
+ *   6 后右 (-75.3,-89.7,-75.2) →  50.0 /  16.1 / 162.1
  * 全部落在软限位内，无一路被限幅。
  * ======================================================================== */
 static const FootPos LEG_HOME[LEG_NUM] = {
@@ -84,29 +84,54 @@ static const uint8_t CH_TIBIA[LEG_NUM] = {2, 5, 8, 11, 14, 17};
 #define LEG_MIN_DEG       5.0f
 #define LEG_MAX_DEG     175.0f
 
-/* servo 90° 时该关节的 IK 角（中位锚点） */
-#define FEMUR_MID_DEG     0.0f    /* 股：中性姿态轴 ⇔ ∠1 = 0 */
-#define TIBIA_MID_DEG     0.0f    /* 膝：与股连杆共线 ⇔ ∠2 = 0 */
+/* servo 90° 时该关节的 IK 角（中位锚点）的默认值，见 cal_reset() */
 
 /* 髋：servo 90° 时腿指向正侧方，左腿 hip_ik = +90°，右腿镜像 = −90° */
-static const float HIP_MID_DEG[LEG_NUM] = {
-     90.0f,  90.0f,  90.0f,   /* 1~3 左 */
-    -90.0f, -90.0f, -90.0f,   /* 4~6 右 */
-};
+#define HIP_MID_LEFT     90.0f
+#define HIP_MID_RIGHT   -90.0f
 
-/* 每腿每关节方向：+1 正常，−1 反向（左右镜像安装，见 M4）。
- * 哪条腿转反了就把对应格子改成 -1，不要改 IK 公式里的符号。 */
-static const int8_t DIR_HIP[LEG_NUM]   = { 1, 1, 1, -1, -1, -1};
-static const int8_t DIR_FEMUR[LEG_NUM] = { -1, -1, -1,  -1,  -1,  -1};
-static const int8_t DIR_TIBIA[LEG_NUM] = { 1, 1, 1,  1,  1,  1};
+/* ------------------------------------------------------------------------
+ * 可在线校准的映射参数（掉电丢失，校准完把数值抄回函数 Gait_CalReset 里）
+ *
+ *   s_mid[腿][关节]：该关节舵机 90° 时对应的 IK 角（中位锚点）
+ *   s_dir[腿][关节]：+1 / −1，舵机角增大时 IK 角是变大还是变小
+ *   s_trim[通道]   ：摇臂安装误差的微调，±30° 以内
+ *
+ *   舵机方向实测（把舵机立在桌上、摇臂朝自己，从上往下看逆时针 0→180）：
+ *     股 / 膝：90° = 摇臂竖直向上；角度增大 = 朝身体内侧收 / 膝盖折起
+ *     髋     ：90° = 摇臂水平指向外侧；角度增大 = 整条腿朝前扫
+ *   因此髋：左腿 servo = 90 + (90 − hip) = 180 − hip  ⇒ DIR = −1，mid = +90
+ *           右腿 servo = 90 + (hip + 90) = 180 + hip  ⇒ DIR = +1，mid = −90
+ *   股：∠1 从 0 往大 = 腿从竖直往外倒，舵机要往小走 ⇒ DIR = −1
+ *   膝：∠2 从 0 往大 = 膝盖折起，舵机往大走      ⇒ DIR = +1
+ * ------------------------------------------------------------------------ */
+static float  s_mid[LEG_NUM][3];
+static int8_t s_dir[LEG_NUM][3];
+static int8_t s_trim[18];
+static uint8_t s_cal_ready = 0;
 
-/* 18 路微调（单位：度），下标 = 逻辑通道号 = 腿号*3 + (0 髋 / 1 股 / 2 膝)
- * 摇臂不可能装得完全一致，上机后哪一路偏就改哪一格，一般 ±10 以内够用。
- * 例：1 号腿髋偏 -4° → SERVO_TRIM[0] = -4 */
-static const int8_t SERVO_TRIM[18] = {
-    0, 0, 0,   0, 0, 0,   0, 0, 0,
-    0, 0, 0,   0, 0, 0,   0, 0, 0,
-};
+static void cal_reset(void) {
+    uint8_t i;
+    for (i = 0; i < LEG_NUM; i++) {
+        uint8_t left = (i < 3) ? 1u : 0u;
+        s_mid[i][0] = left ? HIP_MID_LEFT : HIP_MID_RIGHT; /* 髋 */
+        s_mid[i][1] = 0.0f;                                /* 股 */
+        s_mid[i][2] = 0.0f;                                /* 膝 */
+        s_dir[i][0] = left ? -1 : 1;
+        s_dir[i][1] = -1;
+        s_dir[i][2] = 1;
+    }
+    for (i = 0; i < 18; i++) {
+        s_trim[i] = 0;
+    }
+    s_cal_ready = 1;
+}
+
+static void cal_ensure(void) {
+    if (!s_cal_ready) {
+        cal_reset();
+    }
+}
 
 /* ------------------------------------------------------------------------
  * 通用换算：以“该关节机械中位对应的 IK 角 = midDeg”为锚点做线性映射,将弧度转换为角度
@@ -116,32 +141,34 @@ static uint8_t joint_angle(uint8_t ch, float ikDeg, int8_t dir, float midDeg,
                            float minDeg, float maxDeg) {
     float servo = SERVO_MID_DEG + (float)dir * (ikDeg - midDeg);
     if (ch < 18) {
-        servo += (float)SERVO_TRIM[ch]; //微调修正
+        servo += (float)s_trim[ch]; //微调修正
     }
     if (servo < minDeg) servo = minDeg;//低于最小值修正
     if (servo > maxDeg) servo = maxDeg;//高于最大值修正
     return (uint8_t)(servo + 0.5f);
 }
 
-/* 髋：hip_ik 0 = 腿朝前，+90° = 腿朝左；右腿镜像（DIR = -1，mid = -90°）
- *     左腿 servo = hip_deg；右腿 servo = -hip_deg */
+/* 髋：左腿 servo = 180 − hip，右腿 servo = 180 + hip（servo 增大 = 腿朝前扫） */
 static uint8_t hip_angle(int leg, float rad) {
+    cal_ensure();
     return joint_angle(CH_HIP[leg], rad * 57.29578f,
-                       DIR_HIP[leg], HIP_MID_DEG[leg],
+                       s_dir[leg][0], s_mid[leg][0],
                        HIP_MIN_DEG, HIP_MAX_DEG);
 }
 
 /* 股：∠1 = 0 ⇔ servo 90°；实测装法 DIR_FEMUR = −1，所以 servo = 90 − ∠1（度） */
 static uint8_t femur_angle(int leg, float rad) {
+    cal_ensure();
     return joint_angle(CH_FEMUR[leg], rad * 57.29578f,
-                       DIR_FEMUR[leg], FEMUR_MID_DEG,
+                       s_dir[leg][1], s_mid[leg][1],
                        LEG_MIN_DEG, LEG_MAX_DEG);
 }
 
 /* 膝：∠2 = 0 ⇔ servo 90°，所以 servo = 90 + ∠2（度） */
 static uint8_t tibia_angle(int leg, float rad) {
+    cal_ensure();
     return joint_angle(CH_TIBIA[leg], rad * 57.29578f,
-                       DIR_TIBIA[leg], TIBIA_MID_DEG,
+                       s_dir[leg][2], s_mid[leg][2],
                        LEG_MIN_DEG, LEG_MAX_DEG);
 }
 
@@ -154,6 +181,54 @@ static void write_leg(uint8_t i, LegAngles a) {
     PCA9685_Set_Servo_Angle(CH_HIP[i],   hip_angle(i,   a.hip));
     PCA9685_Set_Servo_Angle(CH_FEMUR[i], femur_angle(i, a.femur));
     PCA9685_Set_Servo_Angle(CH_TIBIA[i], tibia_angle(i, a.tibia));
+}
+
+/* ------------------------------------------------------------------------
+ * 在线校准接口（串口 mid / dir / trim / show 命令用）
+ * 腿号 1~6，关节号 0 髋 / 1 股 / 2 膝；参数非法直接忽略。
+ * 注意：改完不会自动动舵机，需要再发 home 或单腿命令才生效。
+ * ------------------------------------------------------------------------ */
+void Gait_CalReset(void) {
+    cal_reset();
+}
+
+void Gait_SetMid(uint8_t leg, uint8_t joint, float deg) {
+    cal_ensure();
+    if (leg < 1 || leg > LEG_NUM || joint > 2) return;
+    s_mid[leg - 1][joint] = deg;
+}
+
+void Gait_SetDir(uint8_t leg, uint8_t joint, int8_t dir) {
+    cal_ensure();
+    if (leg < 1 || leg > LEG_NUM || joint > 2) return;
+    if (dir != 1 && dir != -1) return;
+    s_dir[leg - 1][joint] = dir;
+}
+
+void Gait_SetTrim(uint8_t channel, int8_t deg) {
+    cal_ensure();
+    if (channel > 17) return;
+    if (deg < -30) deg = -30;
+    if (deg > 30) deg = 30;
+    s_trim[channel] = deg;
+}
+
+float Gait_GetMid(uint8_t leg, uint8_t joint) {
+    cal_ensure();
+    if (leg < 1 || leg > LEG_NUM || joint > 2) return 0.0f;
+    return s_mid[leg - 1][joint];
+}
+
+int8_t Gait_GetDir(uint8_t leg, uint8_t joint) {
+    cal_ensure();
+    if (leg < 1 || leg > LEG_NUM || joint > 2) return 1;
+    return s_dir[leg - 1][joint];
+}
+
+int8_t Gait_GetTrim(uint8_t channel) {
+    cal_ensure();
+    if (channel > 17) return 0;
+    return s_trim[channel];
 }
 
 /* ========================================================================
