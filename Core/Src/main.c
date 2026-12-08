@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include "pca9685.h"
 #include "gait.h"      /* Gait_Init / Gait_WalkSteps */
+#include "uart_cmd.h"  /* USART1 串口指令台：<通道> <角度> */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -44,6 +45,8 @@
 I2C_HandleTypeDef hi2c1;
 I2C_HandleTypeDef hi2c2;
 
+UART_HandleTypeDef huart1;
+
 /* USER CODE BEGIN PV */
 
 /* USER CODE END PV */
@@ -53,6 +56,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_I2C2_Init(void);
+static void MX_USART1_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -93,6 +97,7 @@ int main(void)
   MX_GPIO_Init();
   MX_I2C1_Init();
   MX_I2C2_Init();
+  MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
   PCA9685_Init(&hi2c1, &hi2c2);   // 初始化两块 PCA9685
 
@@ -107,7 +112,13 @@ int main(void)
    * 先确认 18 个摇臂姿态正确，再让六条腿落到按实测腿长（股连杆 57.9 / 胫连杆 110 mm）
    * 算出的 home 姿态。想只验证中位、不要 home 姿态时，把下面这行注释掉即可。 */
   HAL_Delay(500);
-  Gait_Init();
+
+  /* 上电默认停在“全 90° 中位”，不自动走到 home，方便用串口逐个通道调试舵机；
+   * 需要站姿时在串口里输入 home（等价于 Gait_Init()）。 */
+  /* Gait_Init(); */
+
+  /* 串口指令台：USART1（PA9=TX / PA10=RX），115200 8N1，回车结束 */
+  UartCmd_Init(&huart1);
 
   /* 单腿调试示例（取消注释即可试，详见 docs/函数使用教程.md §3.2）：
    *   Gait_SetFoot(2, 0.0f, 117.2f, -45.2f);        // 2 号腿抬高 30 mm
@@ -119,29 +130,16 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  while (0)
+  while (1)
   {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    /* 让 11 个舵机转至 180° */
-    for (int i = 0; i <= 180; i+=5)
-    {
-      for (int ch = 0; ch < 11; ch++) 
-      {
-        PCA9685_Set_Servo_Angle(ch, i);
-        HAL_Delay(15);
-      }
-    }
-    /* 让 11 个舵机转至 0° */
-    for (int i = 180; i >= 0; i-=5)
-    {
-      for (int ch = 0; ch < 11; ch++) 
-      {
-        PCA9685_Set_Servo_Angle(ch, i);
-        HAL_Delay(15);
-      }
-    }
+    /* 串口指令台主循环：非阻塞收字节，收到一行就执行
+     *   5 120      通道 5 转到 120°
+     *   all 90     18 路全部 90°
+     *   home       六条腿回站姿    zero  全部 90°    help  帮助 */
+    UartCmd_Poll();
   }
   /* USER CODE END 3 */
 }
@@ -250,6 +248,39 @@ static void MX_I2C2_Init(void)
   /* USER CODE BEGIN I2C2_Init 2 */
 
   /* USER CODE END I2C2_Init 2 */
+
+}
+
+/**
+  * @brief USART1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART1_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART1_Init 0 */
+
+  /* USER CODE END USART1_Init 0 */
+
+  /* USER CODE BEGIN USART1_Init 1 */
+
+  /* USER CODE END USART1_Init 1 */
+  huart1.Instance = USART1;
+  huart1.Init.BaudRate = 115200;
+  huart1.Init.WordLength = UART_WORDLENGTH_8B;
+  huart1.Init.StopBits = UART_STOPBITS_1;
+  huart1.Init.Parity = UART_PARITY_NONE;
+  huart1.Init.Mode = UART_MODE_TX_RX;
+  huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart1.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART1_Init 2 */
+
+  /* USER CODE END USART1_Init 2 */
 
 }
 

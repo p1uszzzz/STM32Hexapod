@@ -48,6 +48,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/pca9685.c
     Core/Src/leg_ik.c
     Core/Src/gait.c
+    Core/Src/uart_cmd.c
 )
 
 # Add include paths
