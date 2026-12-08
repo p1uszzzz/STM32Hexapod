@@ -127,6 +127,7 @@ tools\lab\flash.bat DFU   :: USB DFU 烧录（BOOT0=1）
 
 ```bash
 python tools/ik_check.py     # 腿长 / 工作空间 / 舵机角度 / 步态包络，全部算一遍
+python tools/ik_check.py --point 0 117.2 -75.2    # 只算一个目标点（可加 --from-hip）
 ```
 
 改了 `LEG_L1/L2/L3` 或 `LEG_HOME` 之后先跑它，能在不上机的情况下看出哪一路会打到软限位。
