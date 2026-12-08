@@ -139,7 +139,7 @@ def draw_fig_side():
     dot(d, O)
     dot(d, K)
     dot(d, Px)
-    d.text((O[0] - 26, O[1] + 20), "O 髋", font=f, fill=BLACK, anchor="rt")
+    d.text((O[0] - 26, O[1] + 20), "O 股", font=f, fill=BLACK, anchor="rt")
     d.text((K[0] + 16, K[1] - 52), "K 膝", font=f, fill=BLACK, anchor="lt")
     d.text((Px[0] + 20, Px[1] + 6), "P 足尖", font=f, fill=BLACK, anchor="lm")
 
@@ -196,7 +196,7 @@ def draw_fig_top():
     d.text((O[0] + 123, O[1] - 75), "45°", font=fs, fill=BLACK, anchor="mm")
 
     dot(d, O, r=10)
-    d.text((O[0] - 28, O[1] + 36), "O（该腿髋关节旋转中心）", font=f, fill=BLACK, anchor="rt")
+    d.text((O[0] - 28, O[1] + 36), "O（该腿股关节转轴 = 坐标原点）", font=f, fill=BLACK, anchor="rt")
     d.text((O[0] + 300, O[1] - 470), "θ = atan2(y, x)", font=fb, fill=BLACK, anchor="lt")
     d.text((O[0] + 300, O[1] - 410), "逆时针为正", font=fs, fill=(60, 60, 60), anchor="lt")
 
@@ -258,7 +258,7 @@ def draw_fig_decomp():
     dot(d, O)
     dot(d, K)
     dot(d, Px)
-    d.text((O[0] - 24, O[1] + 22), "O 髋", font=f, fill=BLACK, anchor="rt")
+    d.text((O[0] - 24, O[1] + 22), "O 股", font=f, fill=BLACK, anchor="rt")
     d.text((K[0] - 40, K[1] - 58), "K 膝", font=f, fill=BLACK, anchor="lb")
     d.text((Px[0] + 22, Px[1] - 4), "P 足尖", font=f, fill=BLACK, anchor="lm")
 

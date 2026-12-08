@@ -50,7 +50,7 @@ void Gait_SetFoot(uint8_t leg, float x, float y, float z);
  *   femur_deg ：股关节 ∠1，相对中性姿态轴，范围 ±90（单位：度）
  *   tibia_deg ：膝关节 ∠2，相对股连杆延长线，范围 ±90（单位：度）
  * 例：1 号腿回到 home → Gait_SetJointAngles(1, 50.0f, 74.0f, 72.0f);
- *     （舵机会读到 髋 130 / 股 16 / 膝 162） */
+ *     （舵机会读到 髋 50 / 股 16 / 膝 162） */
 void Gait_SetJointAngles(uint8_t leg, float hip_deg, float femur_deg, float tibia_deg);
 
 /* 6 条腿一起回到 LEG_HOME（运行中随时可调，不阻塞、无延时） */
