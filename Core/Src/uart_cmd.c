@@ -127,6 +127,59 @@ static char *append_int(char *d, int32_t v)
     return append_uint(d, (uint16_t)v);
 }
 
+/* 解析一个定点小数（支持 -12 / 3.5 / -0.25），内部按 0.001 精度累加 */
+static uint8_t parse_float(const char **pp, float *out)
+{
+    const char *p = skip_spaces(*pp);
+    int32_t ip = 0, fp = 0, scale = 1;
+    uint8_t neg = 0, has_digit = 0;
+
+    if (*p == '-') { neg = 1; p++; }
+    while (*p >= '0' && *p <= '9')
+    {
+        ip = ip * 10 + (int32_t)(*p - '0');
+        if (ip > 100000) return 0;
+        p++;
+        has_digit = 1;
+    }
+    if (*p == '.')
+    {
+        p++;
+        while (*p >= '0' && *p <= '9' && scale < 1000)
+        {
+            fp = fp * 10 + (int32_t)(*p - '0');
+            scale *= 10;
+            p++;
+            has_digit = 1;
+        }
+    }
+    if (!has_digit) return 0;
+
+    {
+        float v = (float)ip + (float)fp / (float)scale;
+        *out = neg ? -v : v;
+    }
+    *pp = p;
+    return 1;
+}
+
+/* 追加一个保留 1 位小数的定点数（串口回显用，避免 printf 浮点开销） */
+static char *append_f1(char *d, float v)
+{
+    int32_t t;
+    int32_t ip;
+    int32_t fp;
+
+    if (v < 0.0f) { *d++ = '-'; v = -v; }
+    t  = (int32_t)(v * 10.0f + 0.5f);
+    ip = t / 10;
+    fp = t % 10;
+    d  = append_int(d, ip);
+    *d++ = '.';
+    *d++ = (char)('0' + fp);
+    return d;
+}
+
 /* ========================== 文本输出 ========================== */
 
 static void send(const char *s)
@@ -142,9 +195,19 @@ static void send_help(void)
     send("\r\n---- Servo console (USART1, 115200 8N1) ----\r\n");
     send("  <ch> <deg>   single channel: ch 0..17, deg 0..180   e.g. 5 120\r\n");
     send("  all <deg>    all 18 channels                          e.g. all 90\r\n");
-    send("  home         calibrated home pose (gait/IK layer)\r\n");
     send("  zero         all 18 channels to 90 deg (neutral)\r\n");
     send("  help | ?     this message\r\n");
+    send("  -- gait layer (Core/Src/gait.c) --\r\n");
+    send("  home                 Gait_Home(): 6 legs back to LEG_HOME\r\n");
+    send("  init                 Gait_Init(): init + home\r\n");
+    send("  foot <leg> <x> <y> <z>   Gait_SetFoot(), mm, origin = femur pivot\r\n");
+    send("                       e.g. foot 2 0 117.2 -75.2\r\n");
+    send("  joint <leg> <hip> <fem> <tib>  Gait_SetJointAngles(), deg, +-90\r\n");
+    send("                       e.g. joint 1 50 74 72\r\n");
+    send("  step <stride> <lift> <phase>  one tripod frame, phase 0..1\r\n");
+    send("                       e.g. step 30 10 0.25\r\n");
+    send("  walk <n> <stride> <lift>      blocking walk, n=1..20 (slow!)\r\n");
+    send("                       e.g. walk 2 30 10\r\n");
     send("  -- calibration (ram only, lost on power off) --\r\n");
     send("  mid <leg> <joint> <deg>   IK angle at servo 90   e.g. mid 1 1 -5\r\n");
     send("  dir <leg> <joint> <1|-1>  servo direction        e.g. dir 4 0 1\r\n");
@@ -362,6 +425,145 @@ static void exec_show(void)
     send(buf);
 }
 
+/* foot <leg> <x> <y> <z>：调 Gait_SetFoot()，足端坐标 mm，原点 = 该腿股关节转轴 */
+static void exec_foot(const char *p)
+{
+    int32_t leg = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    char buf[72];
+    char *d;
+
+    if (!parse_uint(&p, &leg) || !parse_float(&p, &x) || !parse_float(&p, &y)
+        || !parse_float(&p, &z) || *skip_spaces(p) != 0)
+    {
+        send("ERR: usage  foot <leg 1..6> <x> <y> <z>   (mm)\r\n");
+        return;
+    }
+    if (leg < 1 || leg > (int32_t)LEG_NUM)
+    {
+        send("ERR: leg must be 1..6\r\n");
+        return;
+    }
+    if (x < -400.0f || x > 400.0f || y < -400.0f || y > 400.0f
+        || z < -400.0f || z > 400.0f)
+    {
+        send("ERR: coordinate must be inside +-400 mm\r\n");
+        return;
+    }
+
+    Gait_SetFoot((uint8_t)leg, x, y, z);
+
+    d = append_str(buf, "OK foot L");
+    d = append_uint(d, (uint16_t)leg);
+    d = append_str(d, " (");
+    d = append_f1(d, x);
+    *d++ = ',';
+    d = append_f1(d, y);
+    *d++ = ',';
+    d = append_f1(d, z);
+    d = append_str(d, ")\r\n");
+    *d = 0;
+    send(buf);
+}
+
+/* joint <leg> <hip> <femur> <tibia>：调 Gait_SetJointAngles()，单位度 */
+static void exec_joint(const char *p)
+{
+    int32_t leg = 0;
+    float hip = 0.0f, fem = 0.0f, tib = 0.0f;
+    char buf[72];
+    char *d;
+
+    if (!parse_uint(&p, &leg) || !parse_float(&p, &hip) || !parse_float(&p, &fem)
+        || !parse_float(&p, &tib) || *skip_spaces(p) != 0)
+    {
+        send("ERR: usage  joint <leg 1..6> <hip> <femur> <tibia>   (deg)\r\n");
+        return;
+    }
+    if (leg < 1 || leg > (int32_t)LEG_NUM)
+    {
+        send("ERR: leg must be 1..6\r\n");
+        return;
+    }
+    if (hip < -120.0f || hip > 120.0f || fem < -90.0f || fem > 90.0f
+        || tib < -90.0f || tib > 90.0f)
+    {
+        send("ERR: hip +-120, femur/tibia +-90\r\n");
+        return;
+    }
+
+    Gait_SetJointAngles((uint8_t)leg, hip, fem, tib);
+
+    d = append_str(buf, "OK joint L");
+    d = append_uint(d, (uint16_t)leg);
+    d = append_str(d, " (");
+    d = append_f1(d, hip);
+    *d++ = ',';
+    d = append_f1(d, fem);
+    *d++ = ',';
+    d = append_f1(d, tib);
+    d = append_str(d, ")\r\n");
+    *d = 0;
+    send(buf);
+}
+
+/* step <stride> <lift> <phase>：调 Gait_TripodStep()，单帧三角步态 */
+static void exec_step(const char *p)
+{
+    float stride = 0.0f, lift = 0.0f, phase = 0.0f;
+    char buf[72];
+    char *d;
+
+    if (!parse_float(&p, &stride) || !parse_float(&p, &lift)
+        || !parse_float(&p, &phase) || *skip_spaces(p) != 0)
+    {
+        send("ERR: usage  step <stride mm> <lift mm> <phase 0..1>\r\n");
+        return;
+    }
+    if (stride < 0.0f || stride > 60.0f || lift < 0.0f || lift > 40.0f
+        || phase < 0.0f || phase > 1.0f)
+    {
+        send("ERR: stride 0..60, lift 0..40, phase 0..1\r\n");
+        return;
+    }
+
+    Gait_TripodStep(stride, lift, phase);
+
+    d = append_str(buf, "OK step stride=");
+    d = append_f1(d, stride);
+    d = append_str(d, " lift=");
+    d = append_f1(d, lift);
+    d = append_str(d, " phase=");
+    d = append_f1(d, phase);
+    d = append_str(d, "\r\n");
+    *d = 0;
+    send(buf);
+}
+
+/* walk <n> <stride> <lift>：调 Gait_WalkSteps()，阻塞，n 步 × 约 0.2 s */
+static void exec_walk(const char *p)
+{
+    int32_t n = 0;
+    float stride = 0.0f, lift = 0.0f;
+
+    if (!parse_uint(&p, &n) || !parse_float(&p, &stride) || !parse_float(&p, &lift)
+        || *skip_spaces(p) != 0)
+    {
+        send("ERR: usage  walk <n 1..20> <stride mm> <lift mm>\r\n");
+        return;
+    }
+    if (n < 1 || n > 20 || stride < 0.0f || stride > 60.0f
+        || lift < 0.0f || lift > 40.0f)
+    {
+        send("ERR: n 1..20, stride 0..60, lift 0..40\r\n");
+        return;
+    }
+
+    send("OK walk start (blocking, about 200 ms per step)\r\n");
+    Gait_WalkSteps((int)n, stride, lift);
+    send("OK walk done\r\n");
+}
+
 static void exec_line(char *line)
 {
     const char *p = skip_spaces(line);
@@ -384,6 +586,18 @@ static void exec_line(char *line)
         send("OK home\r\n");
         return;
     }
+
+    if (kw(p, "init"))
+    {
+        Gait_Init();                           /* 初始化 + home */
+        send("OK init (home applied)\r\n");
+        return;
+    }
+
+    if (kw(p, "foot"))  { exec_foot(p + 4);  return; }
+    if (kw(p, "joint")) { exec_joint(p + 5); return; }
+    if (kw(p, "step"))  { exec_step(p + 4);  return; }
+    if (kw(p, "walk"))  { exec_walk(p + 4);  return; }
 
     if (kw(p, "zero"))
     {
