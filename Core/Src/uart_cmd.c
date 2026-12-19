@@ -198,8 +198,9 @@ static void send_help(void)
     send("  zero         all 18 channels to 90 deg (neutral)\r\n");
     send("  help | ?     this message\r\n");
     send("  -- gait layer (Core/Src/gait.c) --\r\n");
-    send("  home                 Gait_Home(): 6 legs back to LEG_HOME\r\n");
-    send("  init                 Gait_Init(): init + home\r\n");
+    send("  home                 slow stand: Gait_HomeSlow(40,15) from all-90\r\n");
+    send("  homefast             Gait_Home(): jump to LEG_HOME at once\r\n");
+    send("  init                 Gait_Init(): init + slow home\r\n");
     send("  foot <leg> <x> <y> <z>   Gait_SetFoot(), mm, origin = femur pivot\r\n");
     send("                       e.g. foot 2 0 117.2 -75.2\r\n");
     send("  joint <leg> <hip> <fem> <tib>  Gait_SetJointAngles(), deg, +-90\r\n");
@@ -582,15 +583,22 @@ static void exec_line(char *line)
 
     if (kw(p, "home"))
     {
-        Gait_Home();                           /* 走标定好的角度层 */
-        send("OK home\r\n");
+        Gait_HomeSlow(40, 15);                 /* 从全 90° 分 40 步缓慢站起 */
+        send("OK home (slow 40x15ms)\r\n");
+        return;
+    }
+
+    if (kw(p, "homefast"))
+    {
+        Gait_Home();                           /*  instantaneous jump */
+        send("OK home (fast)\r\n");
         return;
     }
 
     if (kw(p, "init"))
     {
-        Gait_Init();                           /* 初始化 + home */
-        send("OK init (home applied)\r\n");
+        Gait_Init();                           /* 初始化 + slow home */
+        send("OK init (slow home applied)\r\n");
         return;
     }
 

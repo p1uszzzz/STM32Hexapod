@@ -17,7 +17,7 @@ typedef struct {
     float z;
 } FootPos;
 
-/* 上电初始化：6 条腿回到 home 位置，避免突然抽动 */
+/* 上电初始化：6 条腿缓慢回到 home 位置（内部调用 Gait_HomeSlow(40, 15)） */
 void Gait_Init(void);
 
 /* 三角步态一帧
@@ -56,6 +56,12 @@ void Gait_SetJointAngles(uint8_t leg, float hip_deg, float femur_deg, float tibi
 
 /* 6 条腿一起回到 LEG_HOME（运行中随时可调，不阻塞、无延时） */
 void Gait_Home(void);
+
+/* 6 条腿从“全舵机 90°”装配中位分步缓慢回到 LEG_HOME（阻塞）
+ *   steps：分几步（1~200，常用 40），step_ms：每步停留毫秒（0~100，常用 15）
+ * 用于上电 / 站起：把 18 路大角度跳变拆成小步电流，避免 5V 电源过流保护。
+ * 注意：假定起点是舵机全 90°（上电默认状态）；运行中任意姿态请用 Gait_Home。 */
+void Gait_HomeSlow(uint16_t steps, uint16_t step_ms);
 
 /* ======================== 在线校准（串口 mid / dir / trim 用） ========================
  * 只为装机标定：改完不会自动动舵机，需要再发 home 或单腿命令才生效。

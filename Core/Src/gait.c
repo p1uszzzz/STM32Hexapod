@@ -12,7 +12,7 @@
 #endif
 
 /* ========================================================================
- * 6 条腿的 home 位置（相对髋关节旋转中心，单位 mm）
+ * 6 条腿的 home 位置（相对“该腿股关节转轴中心”，单位 mm）
  * ------------------------------------------------------------------------
  * 坐标系：x 向前，y 向左，z 向上（足端在下方，所以 z 为负）
  * 腿编号：1=前左, 2=中左, 3=后左, 4=前右, 5=中右, 6=后右
@@ -235,9 +235,10 @@ int8_t Gait_GetTrim(uint8_t channel) {
 /* ========================================================================
  * 函数：Gait_Init
  * 作用：上电初始化，让 6 条腿全部回到 home 位置
+ * 用缓慢回位（分步抬升），避免 18 路同时大角度跳变把 5V 电源拉进保护。
  * ======================================================================== */
 void Gait_Init(void) {
-    Gait_Home();
+    Gait_HomeSlow(40, 15);
 }
 
 /* ========================================================================
@@ -253,11 +254,45 @@ void Gait_Home(void) {
 }
 
 /* ========================================================================
+ * 函数：Gait_HomeSlow
+ * 作用：从“全舵机 90°”的装配中位分步缓慢回到 LEG_HOME（阻塞）
+ *   steps   ：分几步走（1~200，默认 40）
+ *   step_ms ：每步停留毫秒（0~100，默认 15）
+ * 用途：上电 / 站起时把 18 路大角度跳变拆成小步电流，避免电源过流保护。
+ * ======================================================================== */
+void Gait_HomeSlow(uint16_t steps, uint16_t step_ms) {
+    if (steps == 0) steps = 1;
+    if (steps > 200) steps = 200;
+    if (step_ms > 100) step_ms = 100;
+
+    float target_hip[LEG_NUM], target_fem[LEG_NUM], target_tib[LEG_NUM];
+    for (uint8_t i = 0; i < LEG_NUM; i++) {
+        FootPos p = LEG_HOME[i];
+        LegAngles a = inverseKinematics(p.x, p.y, p.z);
+        target_hip[i] = a.hip   * 57.29578f;
+        target_fem[i] = a.femur * 57.29578f;
+        target_tib[i] = a.tibia * 57.29578f;
+    }
+
+    for (uint16_t k = 1; k <= steps; k++) {
+        float t = (float)k / (float)steps;
+        for (uint8_t i = 0; i < LEG_NUM; i++) {
+            float mid = (i < 3) ? HIP_MID_LEFT : HIP_MID_RIGHT;
+            float hip = mid + (target_hip[i] - mid) * t;
+            float fem = target_fem[i] * t;
+            float tib = target_tib[i] * t;
+            Gait_SetJointAngles((uint8_t)(i + 1), hip, fem, tib);
+        }
+        HAL_Delay(step_ms);
+    }
+}
+
+/* ========================================================================
  * 函数：Gait_SetFoot
  * 作用：单腿按足端坐标摆位（IK + 角度层，最常用）
  * ------------------------------------------------------------------------
  * leg  ：腿号 1~6；越界直接返回
- * x/y/z：足端相对该腿髋关节旋转中心的坐标，mm（x 前、y 左、z 上）
+ * x/y/z：足端相对该腿股关节转轴中心的坐标，mm（x 前、y 左、z 上）
  * 例：Gait_SetFoot(2, 0.0f, 117.2f, -75.2f);   // 2 号腿摆到 home
  * ======================================================================== */
 void Gait_SetFoot(uint8_t leg, float x, float y, float z) {

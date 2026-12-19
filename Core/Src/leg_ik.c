@@ -26,9 +26,9 @@
  *     用 atan2 自动处理四个象限；0 = 腿朝 +x（正前方），+90° = 腿朝 +y（正左）。
  *
  *   第 2 步：转到腿所在的竖直平面，只剩两连杆
- *       r = sqrt(x² + y²)   —— 足端到髋轴的径向距离（≥ 0）
+ *       r = sqrt(x² + y²)   —— 足端到股关节转轴的径向距离（≥ 0）
  *       u = 沿中性姿态轴的分量 —— 中性轴朝上时 u = z（足在下方时 u < 0）
- *       d = sqrt(r² + u²)   —— 髋关节旋转中心到足端的直线距离
+ *       d = sqrt(r² + u²)   —— 股关节转轴中心到足端的直线距离
  *
  *   第 3 步：余弦定理求膝关节 ∠2
  *       cos∠2 = (d² − L2² − L3²) / (2·L2·L3)
@@ -52,7 +52,7 @@ LegAngles inverseKinematics(float x, float y, float z) {
     angles.hip = atan2f(y, x);
 
     /* ---------- 第 2 步：转到腿所在的竖直平面 ---------- */
-    float radial = sqrtf(x*x + y*y);   /* 足端到髋轴的径向距离 */
+    float radial = sqrtf(x*x + y*y);   /* 足端到股关节转轴的径向距离 */
 #if LEG_IK_NEUTRAL_UP
     float axis = z;                    /* 中性姿态轴朝上：足在下方 ⇒ axis < 0 */
 #else
@@ -61,7 +61,7 @@ LegAngles inverseKinematics(float x, float y, float z) {
 
     float d = sqrtf(radial*radial + axis*axis);
     if (d < IK_D_EPS) {
-        /* 足端压在髋轴上：方向未定义，取“正下方”当一个安全方向 */
+        /* 足端压在股关节转轴上：方向未定义，取“正下方”当一个安全方向 */
         radial = 0.0f;
         axis   = -1.0f;
         d      = 1.0f;
